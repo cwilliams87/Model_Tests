@@ -7,8 +7,8 @@ Compares how different Claude models handle the same open-ended build task.
 | Folder | Model | Model ID | Status |
 |---|---|---|---|
 | `Sonnet 5.5` | Sonnet 5.5 | `claude-sonnet-5-5` | Done |
-| `Haiku 5.5` | Haiku 5.5 | `claude-haiku-5-5` | Pending |
-| `Opus 5.5` | Opus 5.5 | `claude-opus-5-5` | Pending |
+| `Haiku 5.5` | Haiku 5.5 | `claude-haiku-5-5` | Done |
+| `Opus 5.5` | Opus 5.5 | `claude-opus-5-5` | Done |
 
 ## The prompt (send exactly this, as the first and only initial message)
 
@@ -38,7 +38,7 @@ create a legend of zelda clone game
 | Turns / tool calls | | | |
 | Tokens / cost | | | |
 | Wall-clock time | | | |
-| Output files | `zelda.html` | | |
+| Output files | `zelda.html` | `index.html` | `thornvale/index.html` |
 
 ## Scoring checklist
 
