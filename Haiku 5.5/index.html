@@ -1,0 +1,628 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ember Legend</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0d0d12; color: #ddd; font-family: monospace; }
+  body { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; }
+  canvas { width: min(96vw, 110vh); height: auto; image-rendering: pixelated; border: 4px solid #2b2b38; background: #000; }
+  .help { font-size: 13px; color: #8a8a99; text-align: center; line-height: 1.7; }
+  kbd { background: #222; border: 1px solid #444; border-radius: 3px; padding: 0 4px; color: #eee; }
+</style>
+</head>
+<body>
+<canvas id="game" width="512" height="384"></canvas>
+<div class="help">
+  <kbd>Arrows</kbd>/<kbd>WASD</kbd> move &nbsp;·&nbsp; <kbd>Space</kbd>/<kbd>J</kbd> sword &nbsp;·&nbsp; <kbd>Enter</kbd> start &nbsp;·&nbsp; <kbd>R</kbd> restart<br>
+  Cut bushes with your sword. Find the cave south-east of the start. Locked dungeon doors need a small key.
+</div>
+
+<script>
+'use strict';
+
+// ---------- Setup ----------
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+ctx.imageSmoothingEnabled = false;
+
+const TW = 32, RW = 16, RH = 12;          // tile size, room size in tiles
+const W = RW * TW, H = RH * TW;           // 512 x 384 pixels per screen
+const OW_W = 3, OW_H = 3;                 // overworld is a 3x3 grid of screens
+const START_ROOM = { x: 1, y: 1 };
+const CAVE_ROOM = { x: 2, y: 2 }, CAVE_TILE = { x: 11, y: 3 };
+
+const T = { GRASS: 0, ROCK: 1, WATER: 2, TREE: 3, PATH: 4, BUSH: 5, CAVE: 6,
+            DFLOOR: 7, DWALL: 8, LOCKED: 9, STAIRS: 10 };
+const SOLID = new Set([T.ROCK, T.WATER, T.TREE, T.BUSH, T.DWALL, T.LOCKED]);
+
+const LEFT = ['ArrowLeft', 'KeyA'], RIGHT = ['ArrowRight', 'KeyD'];
+const UP = ['ArrowUp', 'KeyW'], DOWN = ['ArrowDown', 'KeyS'];
+const ATTACK = ['Space', 'KeyJ'], CONFIRM = ['Enter', 'Space'], RESTART = ['KeyR'];
+
+const pressedNow = new Set();   // keys pressed this frame (no auto-repeat)
+const heldKeys = new Set();
+
+addEventListener('keydown', e => {
+  if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
+  if (!e.repeat) pressedNow.add(e.code);
+  heldKeys.add(e.code);
+});
+addEventListener('keyup', e => heldKeys.delete(e.code));
+addEventListener('blur', () => heldKeys.clear());
+const any = (list, set) => list.some(k => set.has(k));
+
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+
+// ---------- World generation ----------
+const ENEMY = {
+  slime: { h: 11, hp: 2, dmg: 1 },
+  bat:   { h: 9,  hp: 1, dmg: 2 },
+  boss:  { h: 24, hp: 10, dmg: 2 },
+};
+
+function makeEnemy(type, pos) {
+  const s = ENEMY[type];
+  return { type, x: pos.x, y: pos.y, h: s.h, hp: s.hp, dmg: s.dmg,
+           hurt: 0, kb: null, timer: 1 + Math.random() * 2, dx: 0, dy: 0,
+           wob: Math.random() * 6, charge: 0, cdir: { x: 0, y: 0 }, swingId: -1 };
+}
+
+function randomFloorPoint(tiles, rand) {
+  for (let i = 0; i < 300; i++) {
+    const tx = 1 + Math.floor(rand() * (RW - 2));
+    const ty = 1 + Math.floor(rand() * (RH - 2));
+    const t = tiles[ty][tx];
+    if (!SOLID.has(t) && t !== T.CAVE && t !== T.STAIRS) return { x: tx * TW + 16, y: ty * TW + 16 };
+  }
+  return { x: 8 * TW + 16, y: 3 * TW + 16 };
+}
+
+function makeOverworldRoom(gx, gy, rand) {
+  const tiles = [];
+  for (let y = 0; y < RH; y++) {
+    const row = [];
+    for (let x = 0; x < RW; x++) {
+      const edge = x === 0 || y === 0 || x === RW - 1 || y === RH - 1;
+      row.push(edge ? T.TREE : T.GRASS);
+    }
+    tiles.push(row);
+  }
+  // Openings only toward neighbouring screens
+  const cut = (xs, ys) => { for (const y of ys) for (const x of xs) tiles[y][x] = T.PATH; };
+  if (gy > 0) cut([7, 8], [0, 1]);
+  if (gy < OW_H - 1) cut([7, 8], [RH - 2, RH - 1]);
+  if (gx > 0) cut([0, 1], [5, 6]);
+  if (gx < OW_W - 1) cut([RW - 2, RW - 1], [5, 6]);
+
+  // Keep a clear cross of lanes so every opening connects
+  const inLane = (x, y) => (x >= 7 && x <= 8) || (y >= 5 && y <= 6);
+  for (let i = 0; i < 60; i++) {
+    const x = 2 + Math.floor(rand() * 12), y = 2 + Math.floor(rand() * 8);
+    if (inLane(x, y)) continue;
+    const r = rand();
+    tiles[y][x] = r < 0.35 ? T.TREE : r < 0.55 ? T.ROCK : r < 0.8 ? T.BUSH : T.GRASS;
+  }
+  if (rand() < 0.5) {
+    const px = 2 + Math.floor(rand() * 10), py = 2 + Math.floor(rand() * 6);
+    for (let y = py; y < py + 2; y++) for (let x = px; x < px + 2; x++) if (!inLane(x, y)) tiles[y][x] = T.WATER;
+  }
+  if (gx === CAVE_ROOM.x && gy === CAVE_ROOM.y) {
+    const { x, y } = CAVE_TILE;
+    tiles[y][x] = T.CAVE;
+    tiles[y - 1][x] = T.ROCK; tiles[y][x - 1] = T.ROCK; tiles[y][x + 1] = T.ROCK;
+    tiles[y + 1][x] = T.PATH;
+  }
+
+  const enemies = [];
+  if (!(gx === START_ROOM.x && gy === START_ROOM.y)) {
+    const n = 1 + Math.floor(rand() * 3);
+    for (let i = 0; i < n; i++) {
+      const type = rand() < 0.7 ? 'slime' : 'bat';
+      enemies.push(makeEnemy(type, randomFloorPoint(tiles, rand)));
+    }
+  }
+  return { tiles, enemies, items: [] };
+}
+
+function makeOverworld(rand) {
+  const grid = [];
+  for (let gy = 0; gy < OW_H; gy++) {
+    const row = [];
+    for (let gx = 0; gx < OW_W; gx++) row.push(makeOverworldRoom(gx, gy, rand));
+    grid.push(row);
+  }
+  return grid;
+}
+
+function makeDungeon() {
+  // Three rooms in a row: start (key, stairs, locked east door) -> bats -> boss
+  const rooms = [0, 1, 2].map(i => {
+    const tiles = [];
+    for (let y = 0; y < RH; y++) {
+      const row = [];
+      for (let x = 0; x < RW; x++) {
+        const edge = x === 0 || y === 0 || x === RW - 1 || y === RH - 1;
+        row.push(edge ? T.DWALL : T.DFLOOR);
+      }
+      tiles.push(row);
+    }
+    if (i < 2) for (const [x, y] of [[4, 3], [11, 3], [4, 8], [11, 8]]) tiles[y][x] = T.DWALL;
+    return { tiles, enemies: [], items: [] };
+  });
+  const put = (r, x, y, t) => { rooms[r].tiles[y][x] = t; };
+  for (const y of [5, 6]) {
+    put(0, 15, y, T.LOCKED);                     // start room -> room 1 needs a key
+    put(1, 0, y, T.DFLOOR); put(1, 15, y, T.DFLOOR);
+    put(2, 0, y, T.DFLOOR);
+  }
+  put(0, 2, 10, T.STAIRS);
+  rooms[0].items.push({ type: 'key', x: 8 * TW + 16, y: 6 * TW + 16 });
+  rooms[0].enemies.push(makeEnemy('slime', { x: 12 * TW + 16, y: 3 * TW + 16 }));
+  rooms[0].enemies.push(makeEnemy('slime', { x: 5 * TW + 16, y: 9 * TW + 16 }));
+  rooms[1].enemies.push(makeEnemy('bat', { x: 6 * TW + 16, y: 4 * TW + 16 }));
+  rooms[1].enemies.push(makeEnemy('bat', { x: 9 * TW + 16, y: 8 * TW + 16 }));
+  rooms[1].enemies.push(makeEnemy('slime', { x: 12 * TW + 16, y: 6 * TW + 16 }));
+  rooms[2].enemies.push(makeEnemy('boss', { x: W / 2, y: H / 2 }));
+  return rooms;
+}
+
+// ---------- Game state ----------
+let G = null;
+
+function newGame(state = 'play') {
+  const rand = mulberry32((Math.random() * 1e9) | 0);
+  G = {
+    state,
+    ow: makeOverworld(rand),
+    dun: makeDungeon(),
+    mode: 'over', rx: START_ROOM.x, ry: START_ROOM.y,
+    p: { x: 8 * TW + 16, y: 6 * TW + 16, h: 10, facing: { x: 0, y: 1 },
+         hp: 6, maxHp: 6, inv: 0, atk: 0, kb: { x: 0, y: 0, t: 0 }, walk: 0 },
+    swing: 0, keys: 0, msg: '', msgT: 0,
+  };
+}
+
+const room = () => (G.mode === 'over' ? G.ow[G.ry][G.rx] : G.dun[G.rx]);
+const tileAt = (rm, x, y) => {
+  const tx = Math.floor(x / TW), ty = Math.floor(y / TW);
+  if (tx < 0 || ty < 0 || tx >= RW || ty >= RH) return -1;
+  return rm.tiles[ty][tx];
+};
+const showMsg = (text, t = 2.5) => { G.msg = text; G.msgT = t; };
+
+// Out-of-bounds is passable for the player (so screen edges trigger room changes)
+// and solid for enemies (so they stay in their room).
+function blockedBox(rm, x, y, h, oobSolid) {
+  const pts = [[x - h, y - h], [x + h - 1, y - h], [x - h, y + h - 1], [x + h - 1, y + h - 1]];
+  for (const [px, py] of pts) {
+    const t = tileAt(rm, px, py);
+    if (t === -1) { if (oobSolid) return true; continue; }
+    if (SOLID.has(t)) return true;
+  }
+  return false;
+}
+function moveBox(rm, e, dx, dy, oobSolid) {
+  if (!blockedBox(rm, e.x + dx, e.y, e.h, oobSolid)) e.x += dx;
+  if (!blockedBox(rm, e.x, e.y + dy, e.h, oobSolid)) e.y += dy;
+}
+
+function changeRoom(dx, dy) {
+  if (G.mode === 'over') {
+    const nx = G.rx + dx, ny = G.ry + dy;
+    if (nx < 0 || ny < 0 || nx >= OW_W || ny >= OW_H) return false;
+    G.rx = nx; G.ry = ny; return true;
+  }
+  if (dy !== 0) return false;
+  const nx = G.rx + dx;
+  if (nx < 0 || nx >= G.dun.length) return false;
+  G.rx = nx; return true;
+}
+
+function enterDungeon() {
+  G.mode = 'dungeon'; G.rx = 0; G.ry = 0;
+  G.p.x = 2 * TW + 16; G.p.y = 9 * TW + 16;
+  G.p.kb = { x: 0, y: 0, t: 0 };
+  showMsg('You descend into the Ember Halls.');
+}
+function leaveDungeon() {
+  G.mode = 'over'; G.rx = CAVE_ROOM.x; G.ry = CAVE_ROOM.y;
+  G.p.x = CAVE_TILE.x * TW + 16; G.p.y = (CAVE_TILE.y + 1) * TW + 16;
+  G.p.kb = { x: 0, y: 0, t: 0 };
+  showMsg('Back into the sunlight.');
+}
+
+// ---------- Combat & items ----------
+function hurtPlayer(amount, fx, fy) {
+  const p = G.p;
+  if (p.inv > 0 || G.state !== 'play') return;
+  p.hp -= amount; p.inv = 1.0;
+  const d = Math.hypot(p.x - fx, p.y - fy) || 1;
+  p.kb = { x: (p.x - fx) / d * 170, y: (p.y - fy) / d * 170, t: 0.18 };
+  if (p.hp <= 0) { p.hp = 0; G.state = 'dead'; }
+}
+
+function damageEnemy(rm, e, dmg, fx, fy) {
+  e.hp -= dmg; e.hurt = 0.2;
+  if (e.type !== 'boss') {
+    const d = Math.hypot(e.x - fx, e.y - fy) || 1;
+    e.kb = { x: (e.x - fx) / d * 150, y: (e.y - fy) / d * 150, t: 0.15 };
+  }
+  if (e.hp <= 0) {
+    rm.enemies = rm.enemies.filter(o => o !== e);
+    if (e.type === 'boss') {
+      rm.items.push({ type: 'container', x: e.x - 20, y: e.y });
+      rm.items.push({ type: 'crystal', x: e.x + 20, y: e.y });
+      showMsg('The Stonewarden crumbles! A heart container and the Ember Crystal remain.', 4);
+    } else if (Math.random() < 0.25) {
+      rm.items.push({ type: 'heart', x: e.x, y: e.y });
+    }
+  }
+}
+
+function swingHit(rm) {
+  const p = G.p;
+  const sx = p.x + p.facing.x * 20, sy = p.y + p.facing.y * 20;
+  const tx = Math.floor(sx / TW), ty = Math.floor(sy / TW);
+  if (tx >= 0 && ty >= 0 && tx < RW && ty < RH && rm.tiles[ty][tx] === T.BUSH) {
+    rm.tiles[ty][tx] = T.GRASS;
+    if (Math.random() < 0.3) rm.items.push({ type: 'heart', x: tx * TW + 16, y: ty * TW + 16 });
+  }
+  for (const e of [...rm.enemies]) {
+    if (e.swingId === G.swing) continue;
+    if (Math.abs(e.x - sx) < e.h + 12 && Math.abs(e.y - sy) < e.h + 12) {
+      e.swingId = G.swing;
+      damageEnemy(rm, e, 1, p.x, p.y);
+    }
+  }
+}
+
+function updateEnemies(rm, dt) {
+  const p = G.p;
+  for (const e of rm.enemies) {
+    if (e.hurt > 0) e.hurt -= dt;
+    if (e.kb && e.kb.t > 0) {
+      e.kb.t -= dt;
+      moveBox(rm, e, e.kb.x * dt, e.kb.y * dt, true);
+      continue;
+    }
+    if (e.type === 'slime') {
+      e.timer -= dt;
+      if (e.timer <= 0) {
+        e.timer = 1 + Math.random() * 2;
+        const a = Math.random() * Math.PI * 2;
+        e.dx = Math.cos(a); e.dy = Math.sin(a);
+        if (Math.random() < 0.3) { e.dx = 0; e.dy = 0; }
+      }
+      moveBox(rm, e, e.dx * 30 * dt, e.dy * 30 * dt, true);
+    } else if (e.type === 'bat') {
+      const dx = p.x - e.x, dy = p.y - e.y, d = Math.hypot(dx, dy) || 1;
+      e.wob += dt * 6;
+      const wobble = Math.sin(e.wob) * 0.8;
+      const vx = dx / d - dy / d * wobble;
+      const vy = dy / d + dx / d * wobble;
+      moveBox(rm, e, vx * 65 * dt, vy * 65 * dt, true);
+    } else if (e.type === 'boss') {
+      e.timer -= dt;
+      if (e.charge > 0) {
+        e.charge -= dt;
+        moveBox(rm, e, e.cdir.x * 190 * dt, e.cdir.y * 190 * dt, true);
+      } else {
+        const dx = p.x - e.x, dy = p.y - e.y, d = Math.hypot(dx, dy) || 1;
+        moveBox(rm, e, dx / d * 45 * dt, dy / d * 45 * dt, true);
+        if (e.timer <= 0) { e.timer = 3; e.charge = 0.7; e.cdir = { x: dx / d, y: dy / d }; }
+      }
+    }
+    // Contact damage
+    if (Math.abs(p.x - e.x) < p.h + e.h - 2 && Math.abs(p.y - e.y) < p.h + e.h - 2) {
+      hurtPlayer(e.dmg, e.x, e.y);
+    }
+  }
+}
+
+function applyItem(it) {
+  const p = G.p;
+  if (it.type === 'heart') { p.hp = Math.min(p.maxHp, p.hp + 2); showMsg('Heart restored.', 1.5); }
+  else if (it.type === 'key') { G.keys++; showMsg('Found a small key!'); }
+  else if (it.type === 'container') { p.maxHp += 2; p.hp = p.maxHp; showMsg('Heart container! Max health increased.', 3); }
+  else if (it.type === 'crystal') { G.state = 'won'; }
+}
+
+function pickups(rm) {
+  const p = G.p;
+  rm.items = rm.items.filter(it => {
+    if (Math.hypot(it.x - p.x, it.y - p.y) > 16) return true;
+    applyItem(it);
+    return false;
+  });
+}
+
+// ---------- Update ----------
+function update(dt) {
+  if (G.state === 'title') { if (any(CONFIRM, pressedNow)) newGame('play'); return; }
+  if (G.state !== 'play') {
+    if (any(RESTART, pressedNow) || any(CONFIRM, pressedNow)) newGame('play');
+    return;
+  }
+
+  const p = G.p;
+  if (G.msgT > 0) G.msgT -= dt;
+  if (p.inv > 0) p.inv -= dt;
+
+  // Movement
+  const ix = (any(RIGHT, heldKeys) ? 1 : 0) - (any(LEFT, heldKeys) ? 1 : 0);
+  const iy = (any(DOWN, heldKeys) ? 1 : 0) - (any(UP, heldKeys) ? 1 : 0);
+  const moving = ix !== 0 || iy !== 0;
+  if (moving) p.facing = Math.abs(ix) >= Math.abs(iy) ? { x: ix, y: 0 } : { x: 0, y: iy };
+  const len = Math.hypot(ix, iy) || 1;
+  const sp = p.atk > 0 ? 45 : 120;
+  let vx = ix / len * sp, vy = iy / len * sp;
+  if (p.kb.t > 0) { vx = p.kb.x; vy = p.kb.y; p.kb.t -= dt; }
+  moveBox(room(), p, vx * dt, vy * dt, false);
+  p.walk = moving ? p.walk + dt * 10 : 0;
+
+  // Unlock a dungeon door by walking into it with a key
+  if (G.mode === 'dungeon' && moving && G.keys > 0) {
+    const rm0 = room();
+    const fx = p.x + p.facing.x * 18, fy = p.y + p.facing.y * 18;
+    if (tileAt(rm0, fx, fy) === T.LOCKED) {
+      const tx = Math.floor(fx / TW), ty = Math.floor(fy / TW);
+      for (let d = -1; d <= 1; d++) {
+        const yy = ty + d;
+        if (yy >= 0 && yy < RH && rm0.tiles[yy][tx] === T.LOCKED) rm0.tiles[yy][tx] = T.DFLOOR;
+      }
+      G.keys--;
+      showMsg('Click! The locked door opens.');
+    }
+  }
+
+  // Screen edges -> neighbouring screen
+  if (p.x < 0) { if (changeRoom(-1, 0)) p.x = W - 14; else p.x = 14; }
+  else if (p.x > W) { if (changeRoom(1, 0)) p.x = 14; else p.x = W - 14; }
+  if (p.y < 0) { if (changeRoom(0, -1)) p.y = H - 14; else p.y = 14; }
+  else if (p.y > H) { if (changeRoom(0, 1)) p.y = 14; else p.y = H - 14; }
+
+  // Cave entrance and dungeon stairs
+  const under = tileAt(room(), p.x, p.y);
+  if (G.mode === 'over' && under === T.CAVE) enterDungeon();
+  else if (G.mode === 'dungeon' && under === T.STAIRS) leaveDungeon();
+
+  const rm = room();
+
+  // Sword
+  if (any(ATTACK, pressedNow) && p.atk <= 0) { p.atk = 0.2; G.swing++; }
+  if (p.atk > 0) { p.atk -= dt; swingHit(rm); }
+
+  updateEnemies(rm, dt);
+  pickups(rm);
+}
+
+// ---------- Drawing ----------
+const HEART_PX = [
+  '.XX.XX.',
+  'XXXXXXX',
+  'XXXXXXX',
+  '.XXXXX.',
+  '..XXX..',
+  '...X...',
+];
+
+function drawPattern(rows, x, y, s, color, maxCol = 99) {
+  ctx.fillStyle = color;
+  for (let r = 0; r < rows.length; r++) {
+    for (let c = 0; c < rows[r].length; c++) {
+      if (rows[r][c] === 'X' && c < maxCol) ctx.fillRect(x + c * s, y + r * s, s, s);
+    }
+  }
+}
+
+function drawTile(t, tx, ty) {
+  const x = tx * TW, y = ty * TW, v = (tx * 31 + ty * 17) % 7;
+  const R = (c, a, b, w, h) => { ctx.fillStyle = c; ctx.fillRect(x + a, y + b, w, h); };
+  const grass = () => R('#3f9b48', 0, 0, TW, TW);
+  switch (t) {
+    case T.GRASS:
+      grass();
+      if (v === 0) R('#55b35c', 6, 8, 3, 3);
+      if (v === 3) R('#55b35c', 20, 18, 3, 3);
+      if (v === 5) R('#2f8539', 14, 24, 4, 3);
+      break;
+    case T.PATH:
+      R('#d6b57a', 0, 0, TW, TW);
+      if (v % 2) R('#c5a268', 8, 10, 4, 3);
+      if (v === 4) R('#c5a268', 20, 20, 3, 3);
+      break;
+    case T.ROCK:
+      grass(); R('#7a7a86', 4, 6, 24, 22); R('#9b9ba7', 7, 9, 9, 4); R('#55555f', 4, 24, 24, 4);
+      break;
+    case T.TREE:
+      grass(); R('#6b4a2b', 13, 18, 6, 14); R('#1f6b2e', 3, 2, 26, 22); R('#2f8a3e', 7, 6, 10, 8);
+      break;
+    case T.BUSH:
+      grass(); R('#2b7d36', 5, 10, 22, 18); R('#3d9d4a', 8, 12, 8, 6);
+      break;
+    case T.WATER:
+      R('#2a66c4', 0, 0, TW, TW); R('#5a9be8', 4 + v * 3, 8, 8, 2); R('#5a9be8', 10 + (v * 5) % 16, 22, 8, 2);
+      break;
+    case T.CAVE:
+      R('#6f6f7a', 0, 0, TW, TW); R('#2a2a33', 2, 4, 28, 6); R('#000', 8, 10, 16, 22);
+      break;
+    case T.DFLOOR:
+      R('#4a3e63', 0, 0, TW, TW); R('#3f3455', 0, 0, TW, 1); R('#3f3455', 0, 0, 1, TW);
+      break;
+    case T.DWALL:
+      R('#241c3a', 0, 0, TW, TW); R('#3a2d5c', 2, 2, 28, 6); R('#1a1430', 2, 26, 28, 4);
+      break;
+    case T.LOCKED:
+      R('#4a3e63', 0, 0, TW, TW); R('#8a5a2b', 3, 1, 26, 30);
+      for (let i = 0; i < 3; i++) R('#d9a945', 8 + i * 6, 3, 2, 26);
+      break;
+    case T.STAIRS:
+      R('#4a3e63', 0, 0, TW, TW);
+      for (let i = 0; i < 4; i++) R(i % 2 ? '#b8b8dc' : '#8e8ec0', 5 + i * 3, 6 + i * 6, 22 - i * 6, 5);
+      break;
+  }
+}
+
+function drawItem(it) {
+  const x = Math.round(it.x), y = Math.round(it.y);
+  if (it.type === 'heart') {
+    drawPattern(HEART_PX, x - 7, y - 6, 2, '#ff4d5a');
+  } else if (it.type === 'key') {
+    ctx.fillStyle = '#f2c94c';
+    ctx.beginPath(); ctx.arc(x - 3, y, 5, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#000'; ctx.beginPath(); ctx.arc(x - 3, y, 2, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#f2c94c'; ctx.fillRect(x + 2, y - 1, 9, 3); ctx.fillRect(x + 8, y + 2, 2, 4);
+  } else if (it.type === 'container') {
+    const pulse = Math.sin(performance.now() / 150) > 0 ? 0 : 1;
+    drawPattern(HEART_PX, x - 10 - pulse, y - 9 - pulse, 3, '#ffd23f');
+  } else if (it.type === 'crystal') {
+    const glow = 14 + Math.sin(performance.now() / 300) * 3;
+    ctx.fillStyle = 'rgba(111,231,255,0.25)';
+    ctx.beginPath(); ctx.arc(x, y, glow, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#6fe7ff';
+    ctx.beginPath(); ctx.moveTo(x, y - 12); ctx.lineTo(x + 8, y); ctx.lineTo(x, y + 12); ctx.lineTo(x - 8, y); ctx.fill();
+    ctx.fillStyle = '#e6fbff';
+    ctx.beginPath(); ctx.moveTo(x, y - 12); ctx.lineTo(x + 3, y - 3); ctx.lineTo(x, y); ctx.lineTo(x - 3, y - 3); ctx.fill();
+  }
+}
+
+function drawEnemy(e) {
+  const x = Math.round(e.x), y = Math.round(e.y);
+  const flash = e.hurt > 0 && Math.floor(e.hurt * 20) % 2 === 0;
+  if (e.type === 'slime') {
+    const squish = Math.sin(performance.now() / 200) * 1.5;
+    ctx.fillStyle = flash ? '#fff' : '#4cd964';
+    ctx.beginPath(); ctx.ellipse(x, y + 3, 11 + squish, 9 - squish, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#0b2d12'; ctx.fillRect(x - 5, y - 1, 2, 3); ctx.fillRect(x + 3, y - 1, 2, 3);
+  } else if (e.type === 'bat') {
+    const flap = Math.sin(performance.now() / 90) * 5;
+    ctx.fillStyle = flash ? '#fff' : '#7d4fc2';
+    ctx.beginPath(); ctx.moveTo(x - 5, y); ctx.lineTo(x - 15, y - flap); ctx.lineTo(x - 6, y + 4); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(x + 5, y); ctx.lineTo(x + 15, y - flap); ctx.lineTo(x + 6, y + 4); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(x, y, 6, 5, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#ff3b3b'; ctx.fillRect(x - 3, y - 1, 2, 2); ctx.fillRect(x + 1, y - 1, 2, 2);
+  } else if (e.type === 'boss') {
+    ctx.fillStyle = '#3a3442'; ctx.fillRect(x - 26, y - 26, 52, 52);
+    ctx.fillStyle = flash ? '#fff' : '#8c8596'; ctx.fillRect(x - 24, y - 24, 48, 48);
+    ctx.fillStyle = '#5f5870'; ctx.fillRect(x - 24, y + 8, 48, 6); ctx.fillRect(x - 6, y - 24, 4, 18);
+    ctx.fillStyle = e.charge > 0 ? '#ff2a2a' : '#ffb0a0';
+    ctx.fillRect(x - 14, y - 8, 8, 6); ctx.fillRect(x + 6, y - 8, 8, 6);
+  }
+}
+
+function drawPlayer(p) {
+  const blink = p.inv > 0 && Math.floor(p.inv * 12) % 2 === 0;
+  if (!blink) {
+    const x = Math.round(p.x), y = Math.round(p.y), f = p.facing;
+    const step = Math.sin(p.walk) * 2;
+    ctx.globalAlpha = 0.3; ctx.fillStyle = '#000'; ctx.fillRect(x - 7, y + 9, 14, 4); ctx.globalAlpha = 1;
+    ctx.fillStyle = '#3b2d4f';
+    ctx.fillRect(x - 5, y + 5, 4, 6 + step); ctx.fillRect(x + 1, y + 5, 4, 6 - step);
+    ctx.fillStyle = '#2fae52'; ctx.fillRect(x - 6, y - 2, 12, 9);
+    ctx.fillStyle = '#8a5a2b'; ctx.fillRect(x - 6, y + 4, 12, 2);
+    ctx.fillStyle = '#f2c08a'; ctx.fillRect(x - 5, y - 10, 10, 9);
+    ctx.fillStyle = '#7a4520';
+    ctx.fillRect(x - 6, y - 11, 12, 4);
+    if (f.y < 0) ctx.fillRect(x - 5, y - 10, 10, 8);      // hair covers face when facing up
+    ctx.fillStyle = '#1b1b1b';
+    if (f.y > 0) { ctx.fillRect(x - 3, y - 5, 2, 2); ctx.fillRect(x + 1, y - 5, 2, 2); }
+    if (f.x < 0) ctx.fillRect(x - 4, y - 5, 2, 2);
+    if (f.x > 0) ctx.fillRect(x + 2, y - 5, 2, 2);
+  }
+  if (p.atk > 0) {
+    const sx = p.x + p.facing.x * 20, sy = p.y + p.facing.y * 20;
+    const w = p.facing.x ? 8 : 20, h = p.facing.x ? 20 : 8;
+    ctx.fillStyle = 'rgba(235,246,255,0.9)';
+    ctx.fillRect(sx - w / 2, sy - h / 2, w, h);
+  }
+}
+
+function drawHUD(rm) {
+  const p = G.p;
+  for (let i = 0; i < p.maxHp / 2; i++) {
+    const units = p.hp - i * 2;
+    drawPattern(HEART_PX, 8 + i * 16, 8, 2, '#4a1a1f');
+    if (units > 0) drawPattern(HEART_PX, 8 + i * 16, 8, 2, '#ff4d5a', units >= 2 ? 99 : 4);
+  }
+  ctx.fillStyle = '#f2c94c'; ctx.beginPath(); ctx.arc(W - 52, 16, 5, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#000'; ctx.beginPath(); ctx.arc(W - 52, 16, 2, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#f2c94c'; ctx.fillRect(W - 47, 15, 9, 3);
+  ctx.font = 'bold 14px monospace'; ctx.fillStyle = '#fff';
+  ctx.fillText('x' + G.keys, W - 34, 22);
+
+  const boss = rm.enemies.find(e => e.type === 'boss');
+  if (boss) {
+    const bw = 200, bx = (W - bw) / 2;
+    ctx.fillStyle = '#000'; ctx.fillRect(bx - 2, 6, bw + 4, 12);
+    ctx.fillStyle = '#5a1010'; ctx.fillRect(bx, 8, bw, 8);
+    ctx.fillStyle = '#ff4d5a'; ctx.fillRect(bx, 8, bw * boss.hp / ENEMY.boss.hp, 8);
+  }
+}
+
+function drawOverlay(lines) {
+  ctx.fillStyle = 'rgba(0,0,0,0.72)'; ctx.fillRect(0, 0, W, H);
+  ctx.textAlign = 'center';
+  lines.forEach(([txt, size, color], i) => {
+    ctx.font = `bold ${size}px monospace`; ctx.fillStyle = color;
+    ctx.fillText(txt, W / 2, H / 2 - 40 + i * 36);
+  });
+  ctx.textAlign = 'left';
+}
+
+function draw() {
+  const rm = room(), p = G.p;
+  for (let ty = 0; ty < RH; ty++) for (let tx = 0; tx < RW; tx++) drawTile(rm.tiles[ty][tx], tx, ty);
+  for (const it of rm.items) drawItem(it);
+  for (const e of rm.enemies) drawEnemy(e);
+  drawPlayer(p);
+  drawHUD(rm);
+
+  if (G.msgT > 0 && G.state === 'play') {
+    ctx.fillStyle = 'rgba(0,0,0,0.75)'; ctx.fillRect(12, H - 46, W - 24, 34);
+    ctx.font = '14px monospace'; ctx.fillStyle = '#fff'; ctx.fillText(G.msg, 24, H - 24);
+  }
+
+  if (G.state === 'title') {
+    drawOverlay([
+      ['EMBER LEGEND', 40, '#f2c94c'],
+      ['a top-down adventure', 16, '#bbb'],
+      ['Press Enter to begin', 16, '#fff'],
+    ]);
+  } else if (G.state === 'dead') {
+    drawOverlay([
+      ['You have fallen.', 32, '#ff4d5a'],
+      ['Press R or Enter to try again', 16, '#fff'],
+    ]);
+  } else if (G.state === 'won') {
+    drawOverlay([
+      ['The Ember Crystal blazes again!', 22, '#6fe7ff'],
+      ['The light is restored. Thanks for playing.', 14, '#ddd'],
+      ['Press R to play again', 16, '#fff'],
+    ]);
+  }
+}
+
+// ---------- Main loop ----------
+newGame('title');
+let lastTime = performance.now();
+function loop(now) {
+  const dt = Math.min(0.05, (now - lastTime) / 1000);
+  lastTime = now;
+  update(dt);
+  draw();
+  pressedNow.clear();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
