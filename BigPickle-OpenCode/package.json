@@ -1,0 +1,9 @@
+{
+  "name": "the-legend-of-aerin",
+  "version": "1.0.0",
+  "private": true,
+  "description": "An original, asset-free top-down action adventure inspired by classic 2D Zelda games.",
+  "scripts": {
+    "start": "node serve.js"
+  }
+}

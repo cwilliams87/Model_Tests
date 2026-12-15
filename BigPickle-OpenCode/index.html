@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+    <meta name="theme-color" content="#0b1016" />
+    <title>The Legend of Aerin — Moon Lantern</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <main class="shell">
+      <div class="frame">
+        <canvas id="game" width="960" height="576" aria-label="The Legend of Aerin game"></canvas>
+
+        <div id="title-screen" class="screen visible">
+          <div class="title-card">
+            <div class="title-kicker">AN ORIGINAL PIXEL ADVENTURE</div>
+            <h1>THE LEGEND<br /><span>OF AERIN</span></h1>
+            <div class="title-subtitle">Moon Lantern</div>
+            <div class="title-rule"></div>
+            <p class="title-copy">
+              The lantern that keeps the valley safe has vanished. Follow the old road,
+              brave the Sunken Keep, and bring the light home.
+            </p>
+            <div class="title-buttons">
+              <button id="btn-new" class="pixel-button primary">NEW QUEST</button>
+              <button id="btn-continue" class="pixel-button">CONTINUE</button>
+            </div>
+            <div class="title-controls">
+              <strong>MOVE</strong> WASD / ARROWS &nbsp;·&nbsp; <strong>SWORD</strong> SPACE / J<br />
+              <strong>ITEM</strong> F &nbsp;·&nbsp; <strong>USE / TALK</strong> E &nbsp;·&nbsp; <strong>PAUSE</strong> ESC
+            </div>
+          </div>
+        </div>
+
+        <div id="pause-screen" class="screen">
+          <div class="small-card">
+            <h2>PAUSED</h2>
+            <p>Take a breath. The valley can wait.</p>
+            <div class="small-buttons">
+              <button id="btn-resume" class="pixel-button primary">RESUME</button>
+              <button id="btn-restart" class="pixel-button danger">RESTART</button>
+            </div>
+            <div class="small-note">Press ESC to resume · M toggles sound</div>
+          </div>
+        </div>
+
+        <div id="gameover-screen" class="screen">
+          <div class="small-card">
+            <h2 class="danger-text">THE LIGHT FADES</h2>
+            <p>Your journey ends here, but the valley still needs a hero.</p>
+            <div class="small-buttons">
+              <button id="btn-retry" class="pixel-button primary">TRY AGAIN</button>
+              <button id="btn-title" class="pixel-button">TITLE</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="ending-screen" class="screen">
+          <div class="small-card ending-card">
+            <h2 class="gold-text">DAWN RETURNS</h2>
+            <p>
+              The Moon Lantern burns bright above Aerin once more.<br />
+              The valley is safe, and a new legend begins.
+            </p>
+            <div id="ending-stats" class="ending-stats"></div>
+            <div class="small-buttons">
+              <button id="btn-free-roam" class="pixel-button primary">EXPLORE</button>
+              <button id="btn-ending-title" class="pixel-button">TITLE</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="touch-controls" aria-hidden="true">
+          <div class="dpad">
+            <button data-key="ArrowUp" class="up">▲</button>
+            <button data-key="ArrowLeft" class="left">◀</button>
+            <button data-key="ArrowRight" class="right">▶</button>
+            <button data-key="ArrowDown" class="down">▼</button>
+          </div>
+          <div class="touch-actions">
+            <button data-key="KeyF" class="touch-item">ITEM</button>
+            <button data-key="KeyE" class="touch-interact">USE</button>
+            <button data-key="Space" class="touch-attack">SWORD</button>
+          </div>
+        </div>
+      </div>
+      <div class="footer-note">
+        A fan-made, asset-free homage to classic 2D action adventures.
+      </div>
+    </main>
+
+    <script src="core.js"></script>
+    <script src="world.js"></script>
+    <script src="entities.js"></script>
+    <script src="render-tiles.js"></script>
+    <script src="render.js"></script>
+    <script src="game.js"></script>
+  </body>
+</html>

@@ -1,0 +1,326 @@
+:root {
+  --ink: #081018;
+  --panel: rgba(9, 18, 27, 0.94);
+  --line: #6cc7a8;
+  --line-dark: #244f48;
+  --gold: #f5c451;
+  --cream: #f2ead0;
+  --red: #d8564c;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  min-height: 100%;
+  background:
+    radial-gradient(circle at 50% -10%, #1e3a44 0%, #0b141c 55%, #05090d 100%);
+  color: var(--cream);
+  font-family: "Courier New", ui-monospace, monospace;
+  overflow: hidden;
+}
+
+body {
+  display: grid;
+  place-items: center;
+}
+
+.shell {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 12px;
+}
+
+.frame {
+  position: relative;
+  width: min(96vw, calc((100vh - 62px) * 960 / 576), 960px);
+  aspect-ratio: 960 / 576;
+  border: 4px solid #24414c;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #0a141b;
+  box-shadow:
+    0 0 0 4px #071015,
+    0 18px 60px rgba(0, 0, 0, 0.65),
+    inset 0 0 40px rgba(0, 0, 0, 0.5);
+}
+
+canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+  touch-action: none;
+}
+
+.footer-note {
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: #78939a;
+  text-align: center;
+}
+
+.screen {
+  position: absolute;
+  inset: 0;
+  display: none;
+  place-items: center;
+  padding: 4%;
+  background:
+    linear-gradient(rgba(5, 10, 14, 0.82), rgba(5, 10, 14, 0.92)),
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.018) 0 2px, transparent 2px 4px);
+  z-index: 5;
+  text-align: center;
+}
+
+.screen.visible {
+  display: grid;
+}
+
+.title-card,
+.small-card {
+  width: min(620px, 92%);
+  padding: clamp(16px, 3vh, 34px) clamp(18px, 3vw, 42px);
+  border: 3px solid var(--line);
+  background: var(--panel);
+  box-shadow:
+    0 0 0 3px #07100f,
+    0 0 30px rgba(108, 199, 168, 0.14),
+    inset 0 0 28px rgba(0, 0, 0, 0.45);
+}
+
+.title-kicker {
+  color: var(--line);
+  font-size: clamp(9px, 1.4vh, 12px);
+  letter-spacing: 0.32em;
+  margin-bottom: 12px;
+}
+
+h1,
+h2 {
+  margin: 0;
+  font-weight: 900;
+  line-height: 0.98;
+  letter-spacing: 0.04em;
+  text-shadow: 3px 3px 0 #1d332f;
+}
+
+h1 {
+  font-size: clamp(30px, 6.4vh, 62px);
+  color: var(--cream);
+}
+
+h1 span {
+  color: var(--gold);
+}
+
+h2 {
+  font-size: clamp(20px, 4vh, 34px);
+  color: var(--cream);
+}
+
+.title-subtitle {
+  margin-top: 8px;
+  color: var(--line);
+  font-size: clamp(12px, 2.2vh, 18px);
+  letter-spacing: 0.36em;
+  text-transform: uppercase;
+}
+
+.title-rule {
+  width: 70%;
+  height: 2px;
+  margin: 18px auto;
+  background: linear-gradient(90deg, transparent, var(--line), transparent);
+}
+
+.title-copy,
+.small-card p {
+  color: #bbc9c4;
+  font-size: clamp(11px, 1.9vh, 14px);
+  line-height: 1.65;
+  margin: 0 auto 18px;
+  max-width: 520px;
+}
+
+.title-buttons,
+.small-buttons {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 16px 0;
+}
+
+.pixel-button {
+  appearance: none;
+  border: 2px solid #527f77;
+  border-bottom-width: 4px;
+  border-radius: 2px;
+  background: #16272c;
+  color: var(--cream);
+  padding: 10px 20px;
+  font: 700 clamp(11px, 1.8vh, 14px)/1 "Courier New", monospace;
+  letter-spacing: 0.14em;
+  cursor: pointer;
+  transition: transform 90ms ease, background 90ms ease, border-color 90ms ease;
+}
+
+.pixel-button:hover,
+.pixel-button:focus-visible {
+  background: #21413f;
+  border-color: var(--line);
+  outline: none;
+}
+
+.pixel-button:active {
+  transform: translateY(2px);
+  border-bottom-width: 2px;
+}
+
+.pixel-button.primary {
+  background: #27604f;
+  border-color: var(--line);
+  color: #fff8dc;
+}
+
+.pixel-button.danger {
+  border-color: #9a4b47;
+  background: #3a2022;
+}
+
+.pixel-button:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.title-controls,
+.small-note {
+  color: #7e9995;
+  font-size: clamp(9px, 1.5vh, 11px);
+  line-height: 1.8;
+  letter-spacing: 0.04em;
+}
+
+.small-card {
+  width: min(540px, 90%);
+}
+
+.small-note {
+  margin-top: 6px;
+}
+
+.danger-text {
+  color: var(--red);
+}
+
+.gold-text {
+  color: var(--gold);
+}
+
+.ending-stats {
+  color: var(--line);
+  font-size: 12px;
+  letter-spacing: 0.12em;
+  margin: 14px 0 4px;
+}
+
+#touch-controls {
+  display: none;
+  position: absolute;
+  inset: auto 0 0 0;
+  z-index: 4;
+  padding: 12px 16px;
+  justify-content: space-between;
+  align-items: flex-end;
+  pointer-events: none;
+}
+
+.dpad,
+.touch-actions {
+  display: grid;
+  gap: 5px;
+  pointer-events: auto;
+}
+
+.dpad {
+  grid-template-columns: repeat(3, 42px);
+  grid-template-rows: repeat(2, 42px);
+}
+
+.dpad .up {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.dpad .left {
+  grid-column: 1;
+  grid-row: 2;
+}
+
+.dpad .down {
+  grid-column: 2;
+  grid-row: 2;
+}
+
+.dpad .right {
+  grid-column: 3;
+  grid-row: 2;
+}
+
+.touch-actions {
+  grid-template-columns: repeat(2, 62px);
+}
+
+.touch-actions button {
+  height: 44px;
+  border-radius: 22px;
+}
+
+.touch-attack {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  height: 68px !important;
+  background: #7d3030 !important;
+  border-color: #e36c5f !important;
+}
+
+#touch-controls button {
+  border: 2px solid rgba(161, 220, 202, 0.6);
+  background: rgba(12, 28, 33, 0.72);
+  color: #e9f7ef;
+  font: 700 11px/1 "Courier New", monospace;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+}
+
+#touch-controls button.pressed {
+  background: rgba(108, 199, 168, 0.45);
+}
+
+@media (hover: none) and (pointer: coarse) {
+  #touch-controls {
+    display: flex;
+  }
+}
+
+@media (max-width: 700px) {
+  .footer-note {
+    display: none;
+  }
+
+  .frame {
+    width: 100vw;
+    border-width: 2px;
+    border-radius: 0;
+  }
+}
