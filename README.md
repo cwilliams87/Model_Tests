@@ -9,6 +9,7 @@ Compares how different Claude models handle the same open-ended build task.
 | `Sonnet 5.5` | Sonnet 5.5 | `claude-sonnet-5-5` | Done |
 | `Haiku 5.5` | Haiku 5.5 | `claude-haiku-5-5` | Done |
 | `Opus 5.5` | Opus 5.5 | `claude-opus-5-5` | Done |
+| `BigPickle-OpenCode` | Big Pickle (OpenCode) | `opencode/big-pickle` | Done |
 
 ## The prompt (send exactly this, as the first and only initial message)
 
@@ -29,16 +30,16 @@ create a legend of zelda clone game
 
 ## Run metadata (fill in per run)
 
-| Field | Sonnet 5.5 | Haiku 5.5 | Opus 5.5 |
-|---|---|---|---|
-| Date | | | |
-| Effort level / fast mode | | | |
-| Skills/plugins loaded | | | |
-| Clarifying questions asked | | | |
-| Turns / tool calls | | | |
-| Tokens / cost | | | |
-| Wall-clock time | | | |
-| Output files | `zelda.html` | `index.html` | `thornvale/index.html` |
+| Field | Sonnet 5.5 | Haiku 5.5 | Opus 5.5 | BigPickle-OpenCode |
+|---|---|---|---|---|
+| Date | | | | 2026-12-15 (from session context) |
+| Effort level / fast mode | | | | n/a (OpenCode harness; not a Claude effort/fast-mode run) |
+| Skills/plugins loaded | | | | OpenCode built-in tools + Code Mode (`opencode` tools visible); skills available: `opencode`, `report` (not invoked) |
+| Clarifying questions asked | | | | None during the build; follow-up requests after delivery (rename folder, GitHub CLI install, push/PR, record results) |
+| Turns / tool calls | | | | n/a (not captured) |
+| Tokens / cost | | | | n/a (not captured; no `/cost` in OpenCode session) |
+| Wall-clock time | | | | n/a (not captured) |
+| Output files | `zelda.html` | `index.html` | `thornvale/index.html` | `index.html` + `core.js, world.js, entities.js, render-tiles.js, render.js, game.js, styles.css, serve.js, package.json, README.md` (3,239 source lines total; 3,149 lines in the game HTML/CSS/JS files) |
 
 ## Scoring checklist
 
@@ -80,3 +81,4 @@ Free-form observations per model (bugs found, surprising choices, strengths/weak
 - **Sonnet 5.5**:
 - **Haiku 5.5**:
 - **Opus 5.5**:
+- **BigPickle-OpenCode**: Delivered a 9-room dungeon + overworld Zelda-like with NPC dialogue, keys/locked gate (needs 3 keys), boss, lantern return/ending, bombs/boomerang, save/continue, synthesized audio, and touch controls. Self-verified with `node --check` on all JS, a simulated browser smoke run, and a scripted progression test (keys->bombs->cracked wall->boomerang->reward key->boss door->boss->lantern->ending->save/continue) all passing. Found/fixed during build: unreachable dungeon entrance (blocked by rocks), and a lost room-clear key / dead-enemy cleanup issue. Not run in a real browser by a human for this record; no `/cost`/token capture. Protocol deviations: extra post-delivery requests handled (folder rename, git push, PR attempt) and run in OpenCode (not Claude CLI).

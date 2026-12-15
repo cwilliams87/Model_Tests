@@ -7,18 +7,33 @@ Fill values from `/cost` (run at the end of each session, before closing it). Le
 
 ## Cost, tokens and duration
 
-| Metric | Sonnet 5.5 | Haiku 5.5 | Opus 5.5 |
-|---|---|---|---|
-| Estimated cost | $0.53 | $0.1144 | $2.49 |
-| Total duration (API) | 2m 10s | 4m 14s | 10m 53s |
-| Total duration (wall) | 53m 37s | 36m 38s | 26m 30s |
-| Total code changes | 543 lines added, 0 lines removed | 629 lines added, 0 lines removed | 455 lines added, 0 lines removed |
-| Usage by model | claude-sonnet-5-5: 2.5k input, 17.8k output, 1.3m cache read, 53.5k cache write ($0.53) | claude-haiku-5-5: 1.6k input, 61.0k output, 363.1k cache read, 89.9k cache write ($0.1144) | claude-opus-5-5: 174 input, 72.3k output, 785.0k cache read, 110.7k cache write ($2.49) |
-| Output file | `Sonnet 5.5/zelda.html` (407 lines) | `Haiku 5.5/index.html` (629 lines) | `Opus 5.5/thornvale/index.html` (455 lines) |
+| Metric | Sonnet 5.5 | Haiku 5.5 | Opus 5.5 | BigPickle-OpenCode |
+|---|---|---|---|---|
+| Estimated cost | $0.53 | $0.1144 | $2.49 | n/a (OpenCode session; no `/cost` capture) |
+| Total duration (API) | 2m 10s | 4m 14s | 10m 53s | n/a |
+| Total duration (wall) | 53m 37s | 36m 38s | 26m 30s | n/a (not captured) |
+| Total code changes | 543 lines added, 0 lines removed | 629 lines added, 0 lines removed | 455 lines added, 0 lines removed | 3,552 lines added, 0 lines removed (git commit `b738e1a`, 11 files) |
+| Usage by model | claude-sonnet-5-5: 2.5k input, 17.8k output, 1.3m cache read, 53.5k cache write ($0.53) | claude-haiku-5-5: 1.6k input, 61.0k output, 363.1k cache read, 89.9k cache write ($0.1144) | claude-opus-5-5: 174 input, 72.3k output, 785.0k cache read, 110.7k cache write ($2.49) | opencode/big-pickle (Big Pickle). Token usage not captured. |
+| Output file | `Sonnet 5.5/zelda.html` (407 lines) | `Haiku 5.5/index.html` (629 lines) | `Opus 5.5/thornvale/index.html` (455 lines) | `BigPickle-OpenCode/index.html` + 7 JS/CSS files + `serve.js/package.json/README.md` (3,239 source lines total; 3,149 lines in game HTML/CSS/JS) |
 
 ## Automated playthrough evidence (Review/)
 
 Each build was driven by a scripted bot in a headless browser, which logged events, JS errors and frame counts. These logs are the basis for the Runs and Core scores below. The raw logs and recordings are in `Review/raw/` (not published to GitHub because of file size); screenshots and highlight clips are in `Review/screenshots/` and `Review/videos/`.
+
+## BigPickle-OpenCode run (this session)
+
+This run used the same build prompt (`create a legend of zelda clone game`) in OpenCode with model `opencode/big-pickle` (Big Pickle), not the Claude CLI protocol used for the three runs above. Evidence below is from commands executed during the session (not a Playwright/headless-browser bot, and not a human playthrough).
+
+| Observation (delivered build) | BigPickle-OpenCode |
+|---|---|
+| JS syntax check | Pass (`node --check` on all 6 JS files; `serve.js` also checked) |
+| Simulated browser smoke run (Node `vm` harness with stubbed DOM/canvas/audio/localStorage/RAF) | Pass: booted, rendered frames, entered dungeon, saved/continued (`RUNTIME_OK playing overworld 6 true`) |
+| Scripted progression simulation | Pass: obtained vault key, bomb chest, cracked wall opened by bomb, boomerang chest, room-clear reward key pickup, 3-key boss gate unlock, boss defeated, lantern obtained, returned to Elder Rowan, ending triggered, save/continue (`PROGRESSION_OK playing done 0 0 true`) |
+| HTTP serve check | Pass: local server returned `HTTP 200` for `index.html` |
+| Real browser/manual playthrough | Not performed |
+| Console/runtime errors in a real browser | Not verified (only simulated) |
+
+Features present in code (not all independently human-verified): scrolling overworld, sword hitbox/swing/feedback, dungeon room transitions, hearts/damage/knockback/invulnerability, 4 regular enemy types + boss (slime, bat, skeleton, knight, boss; boss has projectile phase), rupee/heart/key drops, chests, 3-key locked gate, cracked wall bomb puzzle, boomerang, boss fight, win condition + game-over/restart/title/continue, HUD + minimap + dialogue/toasts, synthesized Web Audio music/SFX with mute, on-screen controls/touch controls, localStorage save. Independent review noted one map issue during build (entrance blocked by rocks) which was fixed and re-checked.
 
 > **Opus 5.5 correction.** The delivered Opus game cannot leave its first screen. An earlier version of this file reported kills, a key, a door and boss fights for Opus. Those came from `Review/raw/opus_patched.json`, a run of a **patched copy** of the game that is not saved anywhere in this repo. They do not describe the delivered `Opus 5.5/thornvale/index.html`, and they are excluded from the scores below.
 >
