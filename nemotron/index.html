@@ -1,0 +1,808 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Legend of Zelda Clone</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: #111;
+    color: #fff;
+    font-family: 'Courier New', Courier, monospace;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    height: 100vh;
+    overflow: hidden;
+  }
+  #game-container {
+    position: relative;
+    border: 4px solid #555;
+    box-shadow: 0 0 40px rgba(0,0,0,0.8);
+  }
+  canvas {
+    display: block;
+    background: #2a2a4a;
+    image-rendering: pixelated;
+  }
+  #ui {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 40px;
+    background: #333;
+    border-bottom: 2px solid #666;
+    display: flex;
+    align-items: center;
+    padding: 0 12px;
+    font-size: 16px;
+    color: #ff4444;
+  }
+  #hearts { margin-right: 24px; }
+  .heart { display: inline-block; width: 16px; height: 16px; margin-right: 4px; }
+  #stats { color: #ccc; font-size: 14px; }
+  #overlay {
+    position: absolute;
+    inset: 0;
+    background: rgba(0,0,0,0.75);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    z-index: 10;
+  }
+  h1 { font-size: 36px; margin-bottom: 8px; color: #ff4444; text-shadow: 2px 2px #000; }
+  p { font-size: 16px; color: #ddd; margin-bottom: 16px; text-align: center; max-width: 420px; }
+  button {
+    padding: 10px 24px;
+    font-family: inherit;
+    font-size: 18px;
+    background: #ff4444;
+    color: #fff;
+    border: 2px solid #fff;
+    cursor: pointer;
+    text-transform: uppercase;
+  }
+  button:hover { background: #ff6666; }
+  .controls-hint { font-size: 13px; color: #aaa; margin-top: 10px; }
+  kbd {
+    border: 1px solid #666;
+    border-radius: 3px;
+    padding: 1px 4px;
+    background: #444;
+    color: #fff;
+    font-size: 12px;
+    margin: 0 2px;
+  }
+</style>
+</head>
+<body>
+
+<div id="game-container">
+  <div id="ui">
+    <div id="hearts"></div>
+    <div id="stats">Rupees: 0 &nbsp;|&nbsp; Keys: 0 &nbsp;|&nbsp; Bombs: 0 &nbsp;|&nbsp; Room: 1</div>
+  </div>
+  <canvas id="game" width="512" height="448"></canvas>
+  <div id="overlay">
+    <h1>HYRULE QUEST</h1>
+    <p>Use <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or Arrows to move &nbsp;•&nbsp; <kbd>Space</kbd> to swing sword &nbsp;•&nbsp; <kbd>B</kbd> to place bomb</p>
+    <button onclick="game.start()">Start Adventure</button>
+    <div class="controls-hint">Find the key, open the door, defeat the boss!</div>
+  </div>
+</div>
+
+<script>
+/* =========================
+   CONFIG & CONSTANTS
+   ========================= */
+const TILE = 32;
+const COLS = 16;
+const ROWS = 14;
+const SCREEN_W = COLS * TILE;   // 512
+const SCREEN_H = ROWS * TILE;   // 448
+
+const TILE_EMPTY = 0;
+const TILE_WALL  = 1;
+const TILE_FLOOR = 2;
+const TILE_DOOR  = 3;
+const TILE_KEY   = 4;
+const TILE_HEART = 5;
+const TILE_RUPEE = 6;
+const TILE_BOSS  = 7;
+const TILE_STAIR = 8;
+
+const STATE_MENU    = 0;
+const STATE_PLAYING = 1;
+const STATE_GAMEOVER = 2;
+const STATE_WIN     = 3;
+
+const DIR_DOWN  = 0;
+const DIR_LEFT  = 1;
+const DIR_RIGHT = 2;
+const DIR_UP    = 3;
+
+/* =========================
+   INPUT
+   ========================= */
+const keys = {};
+window.addEventListener('keydown', e => {
+  if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight',' ','Space'].includes(e.code)) e.preventDefault();
+  keys[e.code] = true;
+});
+window.addEventListener('keyup', e => { keys[e.code] = false; });
+
+function isDown(code) { return !!keys[code]; }
+
+/* =========================
+   UTIL
+   ========================= */
+function rand(min, max) { return Math.floor(Math.random() * (max - min + 1)) + min; }
+function rectIntersect(a, b) {
+  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+}
+
+/* =========================
+   MAPS
+   ========================= */
+// Each room: grid of tiles, plus entity spawn data.
+// Walls on border, interior layout varies.
+function makeRoomTemplate() {
+  const grid = [];
+  for (let r = 0; r < ROWS; r++) {
+    const row = [];
+    for (let c = 0; c < COLS; c++) {
+      if (r === 0 || r === ROWS - 1 || c === 0 || c === COLS - 1) row.push(TILE_WALL);
+      else row.push(TILE_FLOOR);
+    }
+    grid.push(row);
+  }
+  return grid;
+}
+
+const ROOMS = [
+  // Room 0 - start
+  {
+    grid: (() => {
+      const g = makeRoomTemplate();
+      // some pillars
+      for (let r of [4,5,6,7,8,9]) g[r][6] = TILE_WALL;
+      for (let r of [4,5,6,7,8,9]) g[r][9] = TILE_WALL;
+      return g;
+    })(),
+    doorRight: true,   // to room 1 (locked needs key)
+    items: [{x: 10*TILE+8, y: 7*TILE+8, type: TILE_KEY}]
+  },
+  // Room 1 - combat
+  {
+    grid: (() => {
+      const g = makeRoomTemplate();
+      for (let c of [4,5,6,7,8]) g[6][c] = TILE_WALL;
+      return g;
+    })(),
+    doorLeft: true,
+    doorRight: true,
+    enemies: [{x: 8*TILE, y: 7*TILE, type: 'slime'}, {x: 12*TILE, y: 5*TILE, type: 'slime'}],
+    items: [{x: 4*TILE+8, y: 4*TILE+8, type: TILE_HEART}]
+  },
+  // Room 2 - key room / boss antechamber
+  {
+    grid: (() => {
+      const g = makeRoomTemplate();
+      for (let r of [3,4,5,6,7,8,9,10]) g[r][7] = TILE_WALL;
+      g[7][7] = TILE_EMPTY; // passage
+      return g;
+    })(),
+    doorLeft: true,
+    doorRight: true,
+    enemies: [{x: 10*TILE, y: 10*TILE, type: 'slime'}, {x: 10*TILE, y: 3*TILE, type: 'slime'}]
+  },
+  // Room 3 - boss room
+  {
+    grid: makeRoomTemplate(),
+    doorLeft: true,
+    boss: {x: 12*TILE, y: 7*TILE, hp: 12},
+    items: [{x: 8*TILE+8, y: 7*TILE+8, type: TILE_HEART}]
+  }
+];
+
+/* =========================
+   ENTITY FACTORIES
+   ========================= */
+function createPlayer() {
+  return {
+    x: 2 * TILE + 8, y: 7 * TILE + 8,
+    w: 16, h: 16,
+    dir: DIR_DOWN,
+    speed: 2.6,
+    hp: 6, maxHp: 6,
+    invuln: 0,
+    attacking: 0,
+    attackDir: DIR_DOWN,
+    rupees: 0, keys: 0, bombs: 2,
+    facing: DIR_DOWN
+  };
+}
+
+function createEnemy(x, y, type) {
+  const hp = type === 'slime' ? 1 : 3;
+  const speed = type === 'slime' ? 1.4 : 1.0;
+  return {
+    x, y, w: 16, h: 16, type, hp, maxHp: hp,
+    speed, dir: DIR_DOWN, moveTimer: 0, attackTimer: 0,
+    active: true
+  };
+}
+
+/* =========================
+   GAME
+   ========================= */
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+
+let game = {
+  state: STATE_MENU,
+  roomIdx: 0,
+  room: null,
+  player: null,
+  enemies: [],
+  items: [],
+  projectiles: [],      // sword slashes / bomb explosions
+  bombs: [],
+  particles: [],
+  shake: 0,
+  frame: 0,
+
+  start() {
+    document.getElementById('overlay').style.display = 'none';
+    this.state = STATE_PLAYING;
+    this.roomIdx = 0;
+    this.player = createPlayer();
+    this.loadRoom(this.roomIdx);
+    this.frame = 0;
+    requestAnimationFrame(() => this.loop());
+  },
+
+  loadRoom(idx) {
+    this.roomIdx = idx;
+    const def = ROOMS[idx];
+    this.room = {
+      grid: def.grid.map(row => row.slice()),
+      doorLeft: !!def.doorLeft,
+      doorRight: !!def.doorRight,
+      doorUp: !!def.doorUp,
+      doorDown: !!def.doorDown
+    };
+    this.enemies = (def.enemies || []).map(e => createEnemy(e.x, e.y, e.type));
+    if (def.boss) this.enemies.push(createEnemy(def.boss.x, def.boss.y, 'boss'));
+    this.items = (def.items || []).map(i => ({x: i.x, y: i.y, type: i.type, active: true}));
+    this.projectiles = [];
+    this.bombs = [];
+    this.updateUI();
+  },
+
+  changeRoom(dir) {
+    // dir: -1 left, 1 right
+    const next = this.roomIdx + dir;
+    if (next < 0 || next >= ROOMS.length) return;
+    // check locked door: room 0->1 needs key
+    if (this.roomIdx === 0 && dir === 1 && this.player.keys <= 0) {
+      this.shake = 12;
+      return;
+    }
+    const p = this.player;
+    if (dir === 1) { p.x = 1 * TILE + 8; p.y = 7 * TILE + 8; }
+    else           { p.x = 14 * TILE + 8; p.y = 7 * TILE + 8; }
+    this.loadRoom(next);
+  },
+
+  updateUI() {
+    const p = this.player;
+    const heartsEl = document.getElementById('hearts');
+    heartsEl.innerHTML = '';
+    for (let i = 0; i < p.maxHp; i++) {
+      const h = document.createElement('div');
+      h.className = 'heart';
+      h.style.background = i < p.hp ? '#ff4444' : '#552222';
+      h.style.border = '1px solid #ff4444';
+      heartsEl.appendChild(h);
+    }
+    document.getElementById('stats').textContent =
+      `Rupees: ${p.rupees}  |  Keys: ${p.keys}  |  Bombs: ${p.bombs}  |  Room: ${this.roomIdx + 1}`;
+  },
+
+  spawnParticle(x, y, color, count = 4) {
+    for (let i = 0; i < count; i++) {
+      this.particles.push({
+        x, y,
+        vx: (Math.random() - 0.5) * 3,
+        vy: (Math.random() - 0.5) * 3,
+        life: 20 + Math.random() * 20,
+        color
+      });
+    }
+  },
+
+  hurtPlayer(amount) {
+    const p = this.player;
+    if (p.invuln > 0 || p.hp <= 0) return;
+    p.hp -= amount;
+    p.invuln = 60;
+    this.shake = 10;
+    this.spawnParticle(p.x + 8, p.y + 8, '#ff4444', 6);
+    this.updateUI();
+    if (p.hp <= 0) this.gameOver();
+  },
+
+  gameOver() {
+    this.state = STATE_GAMEOVER;
+    document.getElementById('overlay').innerHTML = `
+      <h1 style="color:#ff4444">GAME OVER</h1>
+      <p>You fell in the dungeon.</p>
+      <button onclick="location.reload()">Try Again</button>
+    `;
+    document.getElementById('overlay').style.display = 'flex';
+  },
+
+  winGame() {
+    this.state = STATE_WIN;
+    document.getElementById('overlay').innerHTML = `
+      <h1 style="color:#ffdd00">TRIFORCE RECOVERED!</h1>
+      <p>You defeated the boss and claimed the Triforce.</p>
+      <button onclick="location.reload()">Play Again</button>
+    `;
+    document.getElementById('overlay').style.display = 'flex';
+  },
+
+  /* ---------- update ---------- */
+  update() {
+    if (this.state !== STATE_PLAYING) return;
+    this.frame++;
+    const p = this.player;
+
+    // invuln
+    if (p.invuln > 0) p.invuln--;
+    if (p.attacking > 0) p.attacking--;
+
+    // movement input
+    let dx = 0, dy = 0;
+    if (isDown('ArrowUp') || isDown('KeyW'))    { dy = -1; p.dir = DIR_UP; }
+    if (isDown('ArrowDown') || isDown('KeyS'))  { dy = 1;  p.dir = DIR_DOWN; }
+    if (isDown('ArrowLeft') || isDown('KeyA'))  { dx = -1; p.dir = DIR_LEFT; }
+    if (isDown('ArrowRight') || isDown('KeyD')) { dx = 1;  p.dir = DIR_RIGHT; }
+
+    // attack
+    if (isDown('Space') && p.attacking <= 0) {
+      p.attacking = 14;
+      p.attackDir = p.dir;
+      this.spawnSlash();
+    }
+
+    // bomb
+    if (isDown('KeyB') && p.bombs > 0) {
+      const existing = this.bombs.some(b => !b.exploded);
+      if (!existing) {
+        p.bombs--;
+        this.bombs.push({x: p.x + 8, y: p.y + 8, timer: 60, exploded: false});
+        this.updateUI();
+      }
+    }
+
+    // move player with collision
+    if (dx !== 0 || dy !== 0) {
+      const nx = p.x + dx * p.speed;
+      const ny = p.y + dy * p.speed;
+      if (this.canMove(p, nx, p.y)) p.x = nx;
+      if (this.canMove(p, p.x, ny)) p.y = ny;
+      this.clampPlayer();
+    }
+
+    // door transitions
+    if (p.x < 4 && this.room.doorLeft)  this.changeRoom(-1);
+    if (p.x + p.w > SCREEN_W - 4 && this.room.doorRight) this.changeRoom(1);
+
+    // update enemies
+    for (const e of this.enemies) {
+      if (!e.active) continue;
+      e.moveTimer++;
+      if (e.moveTimer > 60) {
+        e.dir = rand(0, 3);
+        e.moveTimer = 0;
+      }
+      let edx = 0, edy = 0;
+      if (e.dir === DIR_DOWN) edy = e.speed;
+      if (e.dir === DIR_UP)   edy = -e.speed;
+      if (e.dir === DIR_LEFT) edx = -e.speed;
+      if (e.dir === DIR_RIGHT) edx = e.speed;
+
+      const tx = e.x + edx, ty = e.y + edy;
+      if (this.canMoveEnemy(e, tx, e.y)) e.x = tx;
+      if (this.canMoveEnemy(e, e.x, ty)) e.y = ty;
+
+      // damage player on touch
+      if (p.invuln <= 0 && rectIntersect({x:e.x,y:e.y,w:e.w,h:e.h}, p)) {
+        this.hurtPlayer(1);
+      }
+
+      // enemy dies to slash
+      if (p.attacking > 0 && this.slashRect && rectIntersect(this.slashRect, {x:e.x,y:e.y,w:e.w,h:e.h})) {
+        e.hp--;
+        this.spawnParticle(e.x + 8, e.y + 8, '#ffffff', 3);
+        if (e.hp <= 0) {
+          e.active = false;
+          this.spawnParticle(e.x + 8, e.y + 8, '#ffffff', 8);
+          if (e.type === 'boss') {
+            this.winGame();
+            return;
+          }
+        }
+      }
+    }
+
+    // bombs
+    for (const b of this.bombs) {
+      if (b.exploded) continue;
+      b.timer--;
+      if (b.timer <= 0) {
+        b.exploded = true;
+        this.spawnParticle(b.x, b.y, '#ffaa00', 12);
+        // bomb damage to enemies
+        for (const e of this.enemies) {
+          if (e.active && rectIntersect({x:b.x-40,y:b.y-40,w:80,h:80}, {x:e.x,y:e.y,w:e.w,h:e.h})) {
+            e.hp -= 2;
+            if (e.hp <= 0) {
+              e.active = false;
+              this.spawnParticle(e.x + 8, e.y + 8, '#ffffff', 8);
+              if (e.type === 'boss') {
+                this.winGame();
+                return;
+              }
+            }
+          }
+        }
+        // bomb damage to player
+        if (p.invuln <= 0 && rectIntersect({x:b.x-40,y:b.y-40,w:80,h:80}, p)) {
+          this.hurtPlayer(1);
+        }
+      }
+    }
+
+    // clear exploded bombs after a bit
+    this.bombs = this.bombs.filter(b => !b.exploded || b.timer > -20);
+
+    // items
+    for (const it of this.items) {
+      if (!it.active) continue;
+      if (rectIntersect(it, p)) {
+        it.active = false;
+        if (it.type === TILE_KEY) { p.keys++; this.updateUI(); }
+        else if (it.type === TILE_HEART) { p.hp = Math.min(p.hp + 1, p.maxHp); this.updateUI(); }
+        else if (it.type === TILE_RUPEE) { p.rupees++; this.updateUI(); }
+        this.spawnParticle(it.x + 8, it.y + 8, '#ffdd00', 5);
+      }
+    }
+
+    // particles
+    for (const pr of this.particles) {
+      pr.x += pr.vx; pr.y += pr.vy; pr.life--;
+      pr.vx *= 0.9; pr.vy *= 0.9;
+    }
+    this.particles = this.particles.filter(pr => pr.life > 0);
+
+    // shake decay
+    if (this.shake > 0) this.shake--;
+
+    // win condition: boss dead and player has key -> already handled via key pickup;
+    // show win when boss defeated and player reaches stairs... we simply win when boss dead & key held.
+    // Actually boss drops key; picking it up wins:
+  },
+
+  spawnSlash() {
+    const p = this.player;
+    const reach = 24;
+    let sx = p.x, sy = p.y, sw = 24, sh = 24;
+    if (p.attackDir === DIR_DOWN)  { sx = p.x + 4; sy = p.y + 16; sw = 12; sh = 24; }
+    if (p.attackDir === DIR_UP)    { sx = p.x + 4; sy = p.y - 12; sw = 12; sh = 24; }
+    if (p.attackDir === DIR_LEFT)  { sx = p.x - 16; sy = p.y + 4; sw = 24; sh = 12; }
+    if (p.attackDir === DIR_RIGHT) { sx = p.x + 16; sy = p.y + 4; sw = 24; sh = 12; }
+    this.slashRect = {x: sx, y: sy, w: sw, h: sh};
+    setTimeout(() => { this.slashRect = null; }, 120);
+    this.spawnParticle(p.x + 8, p.y + 8, '#fff', 3);
+  },
+
+  /* ---------- collision ---------- */
+  canMove(ent, nx, ny) {
+    // check tile corners
+    const pts = [
+      {x: nx + 2, y: ny + 2},
+      {x: nx + ent.w - 2, y: ny + 2},
+      {x: nx + 2, y: ny + ent.h - 2},
+      {x: nx + ent.w - 2, y: ny + ent.h - 2}
+    ];
+    for (const pt of pts) {
+      const c = this.tileAt(pt.x, pt.y);
+      if (c === TILE_WALL || c === TILE_DOOR) return false;
+    }
+    // enemy collision (light pushback)
+    for (const e of this.enemies) {
+      if (e.active && rectIntersect({x:nx,y:ny,w:ent.w,h:ent.h}, {x:e.x,y:e.y,w:e.w,h:e.h})) return false;
+    }
+    return true;
+  },
+
+  canMoveEnemy(ent, nx, ny) {
+    const pts = [
+      {x: nx + 2, y: ny + 2},
+      {x: nx + ent.w - 2, y: ny + 2},
+      {x: nx + 2, y: ny + ent.h - 2},
+      {x: nx + ent.w - 2, y: ny + ent.h - 2}
+    ];
+    for (const pt of pts) {
+      const c = this.tileAt(pt.x, pt.y);
+      if (c === TILE_WALL || c === TILE_DOOR) return false;
+    }
+    return true;
+  },
+
+  tileAt(wx, wy) {
+    const cx = Math.floor(wx / TILE);
+    const cy = Math.floor(wy / TILE);
+    if (cx < 0 || cx >= COLS || cy < 0 || cy >= ROWS) return TILE_WALL;
+    return this.room.grid[cy][cx];
+  },
+
+  clampPlayer() {
+    const p = this.player;
+    if (p.x < 2) p.x = 2;
+    if (p.x + p.w > SCREEN_W - 2) p.x = SCREEN_W - 2 - p.w;
+    if (p.y < 2) p.y = 2;
+    if (p.y + p.h > SCREEN_H - 2) p.y = SCREEN_H - 2 - p.h;
+  },
+
+  /* ---------- draw ---------- */
+  draw() {
+    const p = this.player;
+    ctx.save();
+
+    // screen shake
+    if (this.shake > 0) {
+      ctx.translate((Math.random() - 0.5) * this.shake, (Math.random() - 0.5) * this.shake);
+    }
+
+    // clear
+    ctx.fillStyle = '#1a1a2e';
+    ctx.fillRect(0, 0, SCREEN_W, SCREEN_H);
+
+    // draw room grid
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const t = this.room.grid[r][c];
+        const x = c * TILE, y = r * TILE;
+        if (t === TILE_WALL) this.drawWall(x, y);
+        else if (t === TILE_DOOR) this.drawDoor(x, y);
+        else this.drawFloor(x, y);
+      }
+    }
+
+    // doorways (openings on edges)
+    this.drawDoorway(this.room.doorLeft,  'left');
+    this.drawDoorway(this.room.doorRight, 'right');
+
+    // items
+    for (const it of this.items) {
+      if (!it.active) continue;
+      this.drawItem(it.x, it.y, it.type);
+    }
+
+    // bombs
+    for (const b of this.bombs) {
+      this.drawBomb(b.x, b.y, b.timer);
+    }
+
+    // enemies
+    for (const e of this.enemies) {
+      if (!e.active) continue;
+      this.drawEnemy(e);
+    }
+
+    // player slash
+    if (this.slashRect) {
+      ctx.fillStyle = '#fff';
+      ctx.globalAlpha = 0.7;
+      ctx.fillRect(this.slashRect.x, this.slashRect.y, this.slashRect.w, this.slashRect.h);
+      ctx.globalAlpha = 1;
+    }
+
+    // player
+    this.drawPlayer(p);
+
+    // particles
+    for (const pr of this.particles) {
+      ctx.fillStyle = pr.color;
+      ctx.globalAlpha = Math.min(1, pr.life / 30);
+      ctx.fillRect(pr.x - 2, pr.y - 2, 4, 4);
+      ctx.globalAlpha = 1;
+    }
+
+    ctx.restore();
+  },
+
+  drawFloor(x, y) {
+    ctx.fillStyle = '#2a2a4a';
+    ctx.fillRect(x, y, TILE, TILE);
+    ctx.strokeStyle = '#3a3a5a';
+    ctx.strokeRect(x, y, TILE, TILE);
+    // variation
+    ctx.fillStyle = 'rgba(255,255,255,0.03)';
+    if ((x + y) % 64 === 0) ctx.fillRect(x + 8, y + 8, 4, 4);
+  },
+
+  drawWall(x, y) {
+    ctx.fillStyle = '#8b7355';
+    ctx.fillRect(x, y, TILE, TILE);
+    ctx.strokeStyle = '#6b5a45';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x + 2, y + 2, TILE - 4, TILE - 4);
+    ctx.lineWidth = 1;
+    // bricks
+    ctx.fillStyle = '#6b5a45';
+    const offset = (y / TILE) % 2 === 0 ? 0 : 16;
+    for (let bx = x + offset; bx < x + TILE; bx += 32) {
+      ctx.fillRect(bx, y + 16, 28, 2);
+    }
+  },
+
+  drawDoorway(open, side) {
+    if (!open) return;
+    ctx.fillStyle = '#444';
+    if (side === 'left')  ctx.fillRect(0, 7 * TILE, 4, 2 * TILE);
+    if (side === 'right') ctx.fillRect(SCREEN_W - 4, 7 * TILE, 4, 2 * TILE);
+    // glowing edge
+    ctx.fillStyle = 'rgba(0,255,200,0.3)';
+    if (side === 'left')  ctx.fillRect(0, 7 * TILE, 2, 2 * TILE);
+    if (side === 'right') ctx.fillRect(SCREEN_W - 2, 7 * TILE, 2, 2 * TILE);
+  },
+
+  drawDoor(x, y) {
+    ctx.fillStyle = '#554433';
+    ctx.fillRect(x, y, TILE, TILE);
+    ctx.strokeStyle = '#332211';
+    ctx.strokeRect(x, y, TILE, TILE);
+    ctx.fillStyle = '#ff4444';
+    ctx.fillRect(x + 8, y + 12, 16, 8); // keyhole
+  },
+
+  drawItem(x, y, type) {
+    const cx = x + 8, cy = y + 8;
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.fillStyle = '#ffdd00';
+    ctx.beginPath();
+    if (type === TILE_KEY) {
+      // key shape
+      ctx.fillRect(-2, -6, 4, 8);      // blade
+      ctx.fillRect(-6, -2, 8, 4);      // bit
+      ctx.beginPath();
+      ctx.arc(0, -10, 5, 0, Math.PI * 2);
+      ctx.fill();                      // bow
+    } else if (type === TILE_HEART) {
+      ctx.fillStyle = '#ff4444';
+      ctx.beginPath();
+      ctx.moveTo(0, 2);
+      ctx.bezierCurveTo(-6, -4, -10, 0, -6, 6);
+      ctx.bezierCurveTo(-2, 10, 0, 8, 0, 8);
+      ctx.bezierCurveTo(0, 8, 2, 10, 6, 6);
+      ctx.bezierCurveTo(10, 0, 6, -4, 0, 2);
+      ctx.fill();
+    } else if (type === TILE_RUPEE) {
+      ctx.fillStyle = '#00ffff';
+      ctx.beginPath();
+      ctx.moveTo(0, -8);
+      ctx.lineTo(8, 0);
+      ctx.lineTo(0, 8);
+      ctx.lineTo(-8, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#fff';
+      ctx.stroke();
+    }
+    ctx.restore();
+    // bobbing
+    // (handled by draw offset below in caller via time)
+  },
+
+  drawBomb(x, y, timer) {
+    const t = Math.sin(Date.now() / 100) * 2;
+    ctx.fillStyle = '#ffaa00';
+    ctx.beginPath();
+    ctx.arc(x + 8, y + 8 + t, 10, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(x + 6, y + 6 + t, 4, 10); // fuse
+    if (timer < 30) {
+      ctx.fillStyle = 'rgba(255,0,0,0.4)';
+      ctx.beginPath();
+      ctx.arc(x + 8, y + 8, 40 - timer, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  },
+
+  drawEnemy(e) {
+    ctx.save();
+    ctx.translate(e.x + 8, e.y + 8);
+    if (e.type === 'boss') {
+      ctx.fillStyle = '#ff4444';
+      ctx.fillRect(-14, -14, 28, 28);
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(-4, -6, 4, 4);
+      ctx.fillRect(0, -6, 4, 4);
+      ctx.fillStyle = '#000';
+      ctx.fillRect(-2, 2, 4, 4); // mouth
+      // health bar
+      ctx.fillStyle = '#555';
+      ctx.fillRect(-16, -20, 32, 4);
+      ctx.fillStyle = '#ff0000';
+      ctx.fillRect(-16, -20, 32 * (e.hp / e.maxHp), 4);
+    } else {
+      ctx.fillStyle = '#00aa00';
+      ctx.beginPath();
+      ctx.arc(0, 0, 8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fff';
+      ctx.beginPath();
+      ctx.arc(-3, -2, 2, 0, Math.PI * 2);
+      ctx.arc(3, -2, 2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  },
+
+  drawPlayer(p) {
+    ctx.save();
+    const cx = p.x + 8, cy = p.y + 8;
+    ctx.translate(cx, cy);
+    // invuln flash
+    if (p.invuln > 0 && Math.floor(Date.now() / 50) % 2) {
+      ctx.globalAlpha = 0.5;
+    }
+
+    // tunic
+    ctx.fillStyle = '#2e7d32'; // green
+    ctx.fillRect(-6, -4, 12, 12);
+    ctx.fillStyle = '#8d6e63'; // skin
+    ctx.fillRect(-3, -8, 6, 6); // head
+
+    // facing hat / direction indicator
+    ctx.fillStyle = '#1a3a1a';
+    if (p.dir === DIR_DOWN)  ctx.fillRect(-4, -4, 8, 4);
+    if (p.dir === DIR_UP)    ctx.fillRect(-4, 0, 8, 4);
+    if (p.dir === DIR_LEFT)  ctx.fillRect(-8, -2, 4, 8);
+    if (p.dir === DIR_RIGHT) ctx.fillRect(4, -2, 4, 8);
+
+    // sword when attacking
+    if (p.attacking > 0) {
+      ctx.fillStyle = '#c0c0c0';
+      if (p.attackDir === DIR_DOWN)  ctx.fillRect(-2, 4, 4, 10);
+      if (p.attackDir === DIR_UP)    ctx.fillRect(-2, -14, 4, 10);
+      if (p.attackDir === DIR_LEFT)  ctx.fillRect(-14, -2, 10, 4);
+      if (p.attackDir === DIR_RIGHT) ctx.fillRect(4, -2, 10, 4);
+    }
+
+    ctx.restore();
+  },
+
+  loop() {
+    this.update();
+    this.draw();
+    if (this.state === STATE_PLAYING) requestAnimationFrame(() => this.loop());
+  }
+};
+
+window.game = game;
+</script>
+
+</body>
+</html>
